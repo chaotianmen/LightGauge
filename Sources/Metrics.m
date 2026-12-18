@@ -1,3 +1,4 @@
+#import "Language.h"
 #import "Metrics.h"
 #include <sys/sysctl.h>
 #include <net/if_mib.h>
@@ -102,10 +103,10 @@ Memory readMemoryFields(BOOL usage,BOOL pressure) {
 }
 NSString *pressureLabel(int pressure){
     switch(pressure){
-        case 1:return @"正常";
-        case 2:return @"偏高";
-        case 4:return @"紧张";
-        default:return @"未知";
+        case 1:return L(@"正常",@"Normal");
+        case 2:return L(@"偏高",@"High");
+        case 4:return L(@"紧张",@"Critical");
+        default:return L(@"未知",@"Unknown");
     }
 }
 double swapMiB(void){

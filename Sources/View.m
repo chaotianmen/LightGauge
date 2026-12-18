@@ -39,6 +39,17 @@ NSImage *menuImage(NSString *up, NSString *down){
 static NSString *pct(int x){return x<0?@"—":[NSString stringWithFormat:@"%d%%",x];}
 static NSFont *digits(CGFloat size){return [NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightMedium];}
 static NSFont *medium(CGFloat size){return [NSFont systemFontOfSize:size weight:NSFontWeightMedium];}
+static void centered(NSString *text, CGFloat y, NSColor *color) {
+    NSFont *font=medium(11.5);
+    while (font.pointSize>10 && [text sizeWithAttributes:@{NSFontAttributeName:font}].width>132)
+        font=medium(font.pointSize-.5);
+    NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
+    style.alignment=NSTextAlignmentCenter;
+    style.lineBreakMode=NSLineBreakByTruncatingMiddle;
+    NSDictionary *a=@{NSFontAttributeName:font,NSForegroundColorAttributeName:color,NSParagraphStyleAttributeName:style};
+    CGFloat h=ceil([text sizeWithAttributes:a].height);
+    [text drawInRect:NSMakeRect(16,round(y-h/2),132,h+1) withAttributes:a];
+}
 static NSColor *ink(CGFloat alpha){return rgb(0xffffff,alpha);}
 static NSColor *accent(int i){return ink(.96);}
 static NSColor *signalColor(int pressure){
@@ -70,7 +81,8 @@ static void glassRim(CALayer *host) {
     int _cpu,_gpu,_used,_total,_pressure;
     Charge _charge;
     Fields _fields;
-    NSString *_heat;
+    NSString *_heat,*_model;
+    BOOL _chinese;
     NSInteger _severity;
     CGFloat _cx[2],_cy,_radius;
     CAShapeLayer *_rings[2];
@@ -104,17 +116,20 @@ static void glassRim(CALayer *host) {
 - (void)mouseDown:(NSEvent *)event{[self.window performWindowDragWithEvent:event];}
 - (void)viewDidChangeEffectiveAppearance{[super viewDidChangeEffectiveAppearance];self.needsDisplay=YES;}
 - (int)rows {
-    return !!(_fields&(UsedRAM|Pressure)) + !!(_fields&Runtime) + !!_heat.length;
+    return !!(_fields&(UsedRAM|Pressure)) + !!(_fields&Runtime) + !!_heat.length + !!_model.length;
 }
 - (void)showCPU:(int)cpu gpu:(int)gpu memory:(Memory)m charge:(Charge)charge
-         fields:(Fields)fields heat:(NSString *)heat severity:(NSInteger)severity
+         fields:(Fields)fields model:(NSString *)model heat:(NSString *)heat severity:(NSInteger)severity
         animate:(BOOL)animate {
     int used=(int)lround(m.used), total=(int)lround(m.total);
-    if (fields==_fields && charge.battery==_charge.battery && charge.minutes==_charge.minutes &&
+    if (!(fields&ModelStatus)) model=nil;
+    if (!(fields&Thermal)) heat=nil;
+    if (_chinese==usesChinese() && (model==_model || [model isEqual:_model]) && fields==_fields && charge.battery==_charge.battery && charge.minutes==_charge.minutes &&
         charge.percent==_charge.percent && cpu==_cpu && gpu==_gpu && used==_used &&
         total==_total && _pressure==m.pressure && _severity==severity &&
         (heat==_heat || [heat isEqual:_heat])) return;
-    _fields=fields; _heat=[heat copy]; _severity=severity;
+    _chinese=usesChinese();
+    _model=[model copy];_fields=fields; _heat=[heat copy]; _severity=severity;
     _used=used; _total=total; _pressure=m.pressure; _charge=charge;
     int rows=self.rows;
     BOOL pair=(fields&(LoadCPU|LoadGPU))==(LoadCPU|LoadGPU);
@@ -152,18 +167,23 @@ static void glassRim(CALayer *host) {
     NSMutableArray *a=[NSMutableArray array];
     if (fields&LoadCPU) [a addObject:[@"CPU " stringByAppendingString:pct(cpu)]];
     if (fields&LoadGPU) [a addObject:[@"GPU " stringByAppendingString:pct(gpu)]];
-    if (fields&UsedRAM) [a addObject:used<0 ? @"内存暂无数据" :
-        [NSString stringWithFormat:@"内存约 %d GiB，共 %d GiB",used,total]];
-    if (fields&Pressure) [a addObject:[@"内存压力" stringByAppendingString:pressureLabel(m.pressure)]];
+    if (fields&UsedRAM) [a addObject:used<0 ? L(@"内存暂无数据",@"Memory unavailable") :
+        [NSString stringWithFormat:L(@"内存约 %d GiB，共 %d GiB",@"Memory about %d GiB of %d GiB"),used,total]];
+    if (fields&Pressure) [a addObject:[L(@"内存压力 ",@"Pressure ") stringByAppendingString:pressureLabel(m.pressure)]];
     if (heat.length) [a addObject:heat];
+    if (model.length) [a addObject:model];
     if (fields&Runtime) [a addObject:charge.battery ?
-        [@"预计续航 " stringByAppendingString:durationText(charge.minutes)] : @"外接电源"];
-    self.accessibilityLabel=[a componentsJoinedByString:@"，"];
+        [L(@"预计续航 ",@"Estimated battery time ") stringByAppendingString:durationText(charge.minutes)] : L(@"外接电源",@"Plugged in")];
+    self.accessibilityLabel=[a componentsJoinedByString:L(@"，",@", ")];
     self.needsDisplay=YES;
 }
 - (void)drawRect:(NSRect)dirty {
     BOOL solid=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (@available(macOS 26.0,*)) {} else solid=YES;
+#else
+    solid=YES;
+#endif
     if (solid) [rgb(0x262729,1) setFill];
     else [rgb(0,NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast?.48:.12) setFill];
     NSRectFill(self.bounds);
@@ -179,7 +199,7 @@ static void glassRim(CALayer *host) {
         label(pct(value),NSMakePoint(x,_cy-7*k),digits((value==100?14:17)*k),ink(1),.5);
     }
     if (!rings && !rows) {
-        label(@"暂无读数",NSMakePoint(82,82),medium(13),ink(.75),.5);
+        label(L(@"暂无读数",@"No readings"),NSMakePoint(82,82),medium(13),ink(.75),.5);
         return;
     }
     BOOL used=_fields&UsedRAM, pressure=_fields&Pressure;
@@ -191,11 +211,14 @@ static void glassRim(CALayer *host) {
         NSColor *state=pressure ? signalColor(_pressure) : ink(.9);
         if (!expanded && _pressure==1) state=rgb(0x9bffc0,1);
         if (pressure) {
-            CGFloat x=(expanded || !used) ? 112 : 17;
+            CGFloat statusWidth=[pressureLabel(_pressure) sizeWithAttributes:@{NSFontAttributeName:medium(11)}].width;
+            CGFloat x=(expanded || !used) ? 135-statusWidth : 17;
             [state setFill];[[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x,y-3,6,6)] fill];
             if (expanded || !used) label(pressureLabel(_pressure),NSMakePoint(147,y),medium(11),ink(.9),1);
         }
-        label(!used?@"内存压力":@"内存",NSMakePoint(pressure && !expanded && used?29:17,y),medium(11.5),ink(.9),0);
+        NSString *title=!used?L(@"内存压力",@"Pressure"):L(@"内存",@"Memory");
+        if (!expanded && used && !usesChinese()) title=@"RAM";
+        label(title,NSMakePoint(pressure && !expanded && used?29:17,y),medium(11.5),ink(.9),0);
         if (used) {
             NSString *n=_used<0?@"—":[NSString stringWithFormat:@"%d",_used];
             NSString *suffix=[NSString stringWithFormat:@" / %d GiB",_total];
@@ -220,12 +243,16 @@ static void glassRim(CALayer *host) {
     }
     if (_heat.length) {
         NSColor *c=_severity>=3 ? rgb(0xff8279,1) : _severity>=2 ? rgb(0xffd076,1) : ink(.91);
-        label(_heat,NSMakePoint(82,y),medium(11.5),c,.5);
+        centered(_heat,y,c);
+        y-=step;
+    }
+    if (_model.length) {
+        centered(_model,y,ink(.93));
         y-=step;
     }
     if (_fields&Runtime) {
         if (!_charge.battery) {
-            label(@"外接电源",NSMakePoint(82,y),medium(12),ink(.85),.5);
+            label(L(@"外接电源",@"Plugged in"),NSMakePoint(82,y),medium(12),ink(.85),.5);
             return;
         }
         NSString *duration=durationText(_charge.minutes);
@@ -244,4 +271,5 @@ static void glassRim(CALayer *host) {
     }
 }
 @end
+
 #endif

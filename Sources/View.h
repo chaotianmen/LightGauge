@@ -3,7 +3,7 @@
 #if !NETWORK_ONLY
 @interface GaugeView:NSView
 - (void)showCPU:(int)cpu gpu:(int)gpu memory:(Memory)memory charge:(Charge)charge
-         fields:(Fields)fields heat:(NSString *)heat severity:(NSInteger)severity
+         fields:(Fields)fields model:(NSString *)model heat:(NSString *)heat severity:(NSInteger)severity
         animate:(BOOL)animate;
 @end
 #endif

@@ -10,14 +10,24 @@
 static NSString *key(Fields field) {
     return [NSString stringWithFormat:@"Display.%lu",(unsigned long)field];
 }
+static ModelSource defaultSource(void) { return NoModel; }
+static NSArray *sources(void) {
+    return @[L(@"不显示",@"Off"),@"Ollama",@"LM Studio"];
+}
 - (instancetype)initWithFields:(Fields)available {
     if ((self=[super init])) {
+        NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
         _available=available;
         for (Fields bit=1; bit<=available; bit<<=1) {
             if (!(available & bit)) continue;
-            NSInteger mode=[NSUserDefaults.standardUserDefaults integerForKey:key(bit)];
-            if (mode != Never) _enabled |= bit;
-            if (mode == Always) _always |= bit;
+            NSInteger mode=[prefs integerForKey:key(bit)];
+            if (mode!=Never) _enabled |= bit;
+            if (mode==Always) _always |= bit;
+        }
+        if (available&ModelStatus) {
+            _source=[prefs objectForKey:@"ModelSource"] ? [prefs integerForKey:@"ModelSource"] : defaultSource();
+            if (!(_enabled&ModelStatus) || _source<0 || _source>=(NSInteger)sources().count) _source=NoModel;
+            if (!_source) _enabled &= ~ModelStatus;
         }
     }
     return self;
@@ -30,7 +40,14 @@ static NSString *key(Fields field) {
     for (NSMenuItem *item in _options.itemArray) {
         if (!item.tag) continue;
         DisplayMode mode=[self mode:item.tag];
-        if (!item.submenu) item.state=mode!=Never;
+        if (item.tag==ModelStatus) {
+            for (NSMenuItem *option in item.submenu.itemArray) {
+                if (option.isSeparatorItem) continue;
+                if (option.tag==100) { option.state=mode==Always; option.enabled=mode!=Never; }
+                else option.state=option.tag==_source;
+            }
+            item.title=[NSString stringWithFormat:@"%@ · %@",item.representedObject,sources()[_source]];
+        } else if (!item.submenu) item.state=mode!=Never;
         else {
             for (NSMenuItem *choice in item.submenu.itemArray) choice.state=choice.tag==mode;
             item.title=[NSString stringWithFormat:@"%@ · %@",item.representedObject,[item.submenu itemAtIndex:mode].title];
@@ -38,65 +55,100 @@ static NSString *key(Fields field) {
     }
 }
 - (void)select:(NSMenuItem *)sender {
+    NSUserDefaults *prefs=NSUserDefaults.standardUserDefaults;
     Fields field=sender.representedObject ? [sender.representedObject unsignedIntegerValue] : sender.tag;
     DisplayMode mode=sender.representedObject ? sender.tag : ((_enabled&field) ? Never : Always);
+    _choseSource=field==ModelStatus && sender.tag!=100 && sender.tag!=NoModel;
+    if (field==ModelStatus) {
+        if (sender.tag==100) {
+            if (!_source) return;
+            mode=(_always&ModelStatus)?Automatic:Always;
+        } else {
+            _source=sender.tag;
+            mode=_source ? ((_always&ModelStatus)?Always:Automatic) : Never;
+            [prefs setInteger:_source forKey:@"ModelSource"];
+        }
+    }
     if (!field) {
         _enabled=_available; _always=0;
+        if (_available&ModelStatus) {
+            _source=defaultSource();
+            if (!_source) _enabled &= ~ModelStatus;
+            [prefs removeObjectForKey:@"ModelSource"];
+        }
         for (Fields bit=1; bit<=_available; bit<<=1)
-            if (_available&bit) [NSUserDefaults.standardUserDefaults removeObjectForKey:key(bit)];
+            if (_available&bit) [prefs removeObjectForKey:key(bit)];
     } else {
         if (mode==Never) _enabled &= ~field; else _enabled |= field;
         if (mode==Always) _always |= field; else _always &= ~field;
-        [NSUserDefaults.standardUserDefaults setInteger:mode forKey:key(field)];
+        [prefs setInteger:mode forKey:key(field)];
     }
     [self sync];
     if (self.changed) self.changed();
+    _choseSource=NO;
 }
 - (void)addTo:(NSMenu *)menu {
-    NSMenuItem *parent=[menu addItemWithTitle:@"显示项目" action:nil keyEquivalent:@""];
+    NSMenuItem *parent=[menu addItemWithTitle:L(@"显示项目",@"Show") action:nil keyEquivalent:@""];
     parent.enabled=YES;
     parent.submenu=_options=[NSMenu new];
-    NSArray *titles=@[@"CPU 使用率",@"GPU 使用率",@"内存用量",@"内存压力",@"预计续航",@"热状态与 CPU 限制",@"交换内存（菜单）",@"上传速度",@"下载速度"];
+    NSArray *titles=@[L(@"CPU 使用率",@"CPU usage"),L(@"GPU 使用率",@"GPU usage"),
+        L(@"内存用量",@"Memory used"),L(@"内存压力",@"Memory pressure"),
+        L(@"预计续航",@"Battery time"),L(@"限速信号",@"Throttling signals"),
+        L(@"交换内存（菜单）",@"Swap in menu"),L(@"上传速度",@"Upload"),L(@"下载速度",@"Download"),
+        L(@"本地模型",@"Local model")];
     for (NSUInteger i=0; i<titles.count; i++) {
         Fields field=1UL<<i;
         if (!(_available&field)) continue;
         NSMenuItem *row=[_options addItemWithTitle:titles[i] action:NULL keyEquivalent:@""];
         row.tag=field;
-        if (field & (Runtime|Thermal)) {
+        if (field & (Runtime|Thermal|ModelStatus)) {
             row.representedObject=titles[i];
             row.submenu=[NSMenu new];
-            for (NSString *label in @[@"自动",@"始终显示",@"不显示"]) {
+            NSArray *labels=field==ModelStatus ? sources() : @[L(@"自动",@"Auto"),L(@"始终显示",@"Always"),L(@"不显示",@"Off")];
+            for (NSString *label in labels) {
                 NSMenuItem *choice=[row.submenu addItemWithTitle:label action:@selector(select:) keyEquivalent:@""];
                 choice.target=self; choice.tag=row.submenu.numberOfItems-1; choice.representedObject=@(field);
+            }
+            if (field==ModelStatus) {
+                row.submenu.autoenablesItems=NO;
+                [row.submenu addItem:NSMenuItem.separatorItem];
+                NSMenuItem *keep=[row.submenu addItemWithTitle:L(@"空闲时也显示",@"Show when idle") action:@selector(select:) keyEquivalent:@""];
+                keep.target=self;keep.tag=100;keep.representedObject=@(field);
+                [row.submenu itemAtIndex:Ollama].toolTip=L(@"仅查询本机 11434 端口的已加载模型",@"Read loaded models from this Mac on port 11434");
+                [row.submenu itemAtIndex:LMStudio].toolTip=L(@"仅查询本机 1234 端口的已加载模型",@"Read loaded models from this Mac on port 1234");
             }
         } else {
             row.target=self;row.action=@selector(select:);
         }
     }
     [_options addItem:NSMenuItem.separatorItem];
-    [_options addItemWithTitle:@"恢复默认显示" action:@selector(select:) keyEquivalent:@""].target=self;
+    [_options addItemWithTitle:L(@"恢复默认显示",@"Restore defaults") action:@selector(select:) keyEquivalent:@""].target=self;
     [self sync];
 }
 @end
 
 #if !NETWORK_ONLY
-NSString *heatLabel(Heat heat,DisplayMode mode) {
-    if (mode==Never) return nil;
-    BOOL capped=heat.limit>=0 && heat.limit<100;
-    BOOL hot=heat.state>=NSProcessInfoThermalStateSerious;
-    if (mode==Automatic && !capped && !hot) return nil;
-    NSString *level=@"未知";
+NSString *thermalDetail(Heat heat) {
+    NSString *level=L(@"未知",@"Unknown");
     switch(heat.state) {
-        case NSProcessInfoThermalStateNominal: level=@"正常";break;
-        case NSProcessInfoThermalStateFair: level=@"温热";break;
-        case NSProcessInfoThermalStateSerious: level=@"较高";break;
-        case NSProcessInfoThermalStateCritical: level=@"过热";break;
+        case NSProcessInfoThermalStateNominal: level=L(@"正常",@"Nominal");break;
+        case NSProcessInfoThermalStateFair: level=L(@"温热",@"Fair");break;
+        case NSProcessInfoThermalStateSerious: level=L(@"较高",@"Serious");break;
+        case NSProcessInfoThermalStateCritical: level=L(@"过热",@"Critical");break;
     }
-    if (capped) return [NSString stringWithFormat:@"CPU 上限 %d%%%@",heat.limit,
-        hot ? [@" · " stringByAppendingString:level] : @""];
-    return [@"热状态  " stringByAppendingString:level];
+    return [L(@"热状态  ",@"Thermal state  ") stringByAppendingString:level];
 }
-
+NSString *heatLabel(Heat heat, LimitSignals signals, DisplayMode mode) {
+    if (mode==Never) return nil;
+    if (heat.limit>=0 && heat.limit<100)
+        return [NSString stringWithFormat:L(@"CPU 速度上限 %d%%",@"CPU speed cap %d%%"),heat.limit];
+    double share=MAX(signals.cpu,signals.gpu);
+    if (mode==Automatic && share<.01) return nil;
+    if (share<0) return L(@"限速信号  —",@"Throttle signal  —");
+    if (!share && signals.cpu==0 && signals.gpu==0) return L(@"限速信号占时  0%",@"Trigger time  0%");
+    NSString *device=signals.cpu>=signals.gpu ? @"CPU" : @"GPU";
+    return [NSString stringWithFormat:L(@"%@ 限速占时  %@",@"%@ trigger time  %@"),device,shareText(share)];
+}
 @implementation ThermalMonitor {
     BOOL _active;
     int _token;
