@@ -9,7 +9,7 @@ cleanup() { /usr/bin/find "$tmp" -depth -delete; }
 trap cleanup EXIT
 flags=(-Os -Wall -Wextra -Wno-unused-parameter -fobjc-arc -mmacosx-version-min=14.0)
 if [ "$target" = test ]; then
-    clang "${flags[@]}" -ISources -framework Foundation -framework IOKit Tests/MetricsTests.m Sources/Metrics.m -o "$tmp/tests"
+    clang "${flags[@]}" -ISources -framework AppKit -framework IOKit Tests/MetricsTests.m Sources/Metrics.m Sources/Settings.m -o "$tmp/tests"
     "$tmp/tests"
     exit
 fi
@@ -45,11 +45,11 @@ for part in desk flow; do
 </dict></plist>
 PLIST
     plutil -lint "$app/Contents/Info.plist"
-    clang "${flags[@]}" -arch arm64 -arch x86_64 -DNETWORK_ONLY="$flow" -Wl,-dead_strip \
+    clang "${flags[@]}" -arch arm64 -DNETWORK_ONLY="$flow" -Wl,-dead_strip \
         -framework AppKit -framework QuartzCore -framework IOKit -framework ServiceManagement \
-        Sources/Main.m Sources/View.m Sources/Metrics.m -o "$app/Contents/MacOS/$exe"
+        Sources/Main.m Sources/View.m Sources/Metrics.m Sources/Settings.m -o "$app/Contents/MacOS/$exe"
     archs=$(lipo -archs "$app/Contents/MacOS/$exe")
-    [[ "$archs" = *arm64* && "$archs" = *x86_64* ]]
+    [[ "$archs" = arm64 ]]
     cp LICENSE "$app/Contents/Resources/LICENSE.txt"
     codesign --force --sign - "$app"
     codesign --verify --strict "$app"

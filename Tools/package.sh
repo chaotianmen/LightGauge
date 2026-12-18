@@ -8,6 +8,7 @@ trap cleanup EXIT
 for part in Desk Flow; do
     if [[ "$part" == Desk ]]; then name=轻览仪表; else name=轻览网速; fi
     app="build/$name.app"
+    [[ "$(lipo -archs "$app/Contents/MacOS/LightGauge$part")" = arm64 ]]
     codesign --verify --strict "$app"
     mkdir "$stage/$part"
     ditto --norsrc --noextattr --noacl "$app" "$stage/$part/$name.app"

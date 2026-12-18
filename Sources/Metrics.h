@@ -22,3 +22,6 @@ double swapMiB(void);
 typedef struct {BOOL battery; int minutes; int percent;} Charge;
 Charge readCharge(void);
 NSString *durationText(int minutes);
+
+Memory readMemoryFields(BOOL usage,BOOL pressure);
+Charge readChargeDetails(BOOL details);

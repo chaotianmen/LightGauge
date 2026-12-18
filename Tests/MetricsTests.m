@@ -1,8 +1,27 @@
 #import "Metrics.h"
+#import "Settings.h"
 #include <unistd.h>
 #include <assert.h>
 int main(){@autoreleasepool{
     assert(interval(0,0)==2 && interval(0,1)==4 && interval(1,1)==6 && interval(1,0)==6);
+    for (int state=0;state<=3;state++) {
+        for (int limit=-1;limit<=100;limit++) {
+            Heat heat={state,limit};
+            assert(!heatLabel(heat,Never));
+            assert(heatLabel(heat,Always).length);
+            BOOL warning=state>=2 || (limit>=0 && limit<100);
+            assert((heatLabel(heat,Automatic)!=nil)==warning);
+        }
+    }
+    assert(![heatLabel((Heat){2,-1},Always) containsString:@"CPU"]);
+    assert([heatLabel((Heat){0,85},Automatic) containsString:@"85%"]);
+    Memory hidden=readMemoryFields(NO,NO);assert(hidden.used<0 && !hidden.pressure);
+    assert(!readMemoryFields(YES,NO).pressure);
+    Charge off=readChargeDetails(NO);assert(off.minutes<0 && off.percent<0);
+    ThermalMonitor *monitor=[ThermalMonitor new];
+    [monitor setMonitoring:YES];
+    printf("Thermal state %ld, CPU limit %d (-1 if unavailable)\n",(long)monitor.value.state,monitor.value.limit);
+    [monitor setMonitoring:NO];assert(monitor.value.limit==-1);
     Traffic a={.links={{100,200,"en0"}},.count=1,.t=1},b={.links={{900,1000,"en1"},{900,100,"en0"}},.count=2,.t=3};
     Rate test=delta(&b,&a);assert(test.down==400 && test.up==0);
     assert([speed(999950) isEqual:@"1.0M"] && [speed(2500) isEqual:@"2.5K"] && [speed(-1) isEqual:@"—"]);

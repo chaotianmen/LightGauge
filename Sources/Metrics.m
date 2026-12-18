@@ -84,19 +84,20 @@ int graphics(io_service_t *gpu) {
 }
 
 // Estimate resident use excluding the file cache.
-Memory readMemory(void) {
+Memory readMemory(void) {return readMemoryFields(YES,YES);}
+Memory readMemoryFields(BOOL usage,BOOL pressure) {
     static host_t host;
     static double total;
     if(!host){host=mach_host_self();total=NSProcessInfo.processInfo.physicalMemory/1073741824.;}
     vm_statistics64_data_t vm={0};
     mach_msg_type_number_t n=HOST_VM_INFO64_COUNT;
     Memory m={-1,total,0};
-    if(host_statistics64(host,HOST_VM_INFO64,(host_info64_t)&vm,&n)==KERN_SUCCESS){
+    if(usage && host_statistics64(host,HOST_VM_INFO64,(host_info64_t)&vm,&n)==KERN_SUCCESS){
         uint64_t pages=(uint64_t)vm.wire_count+vm.internal_page_count+vm.compressor_page_count;
         m.used=MIN(total,pages*vm_kernel_page_size/1073741824.);
     }
     size_t size=sizeof m.pressure;
-    if(sysctlbyname("kern.memorystatus_vm_pressure_level",&m.pressure,&size,NULL,0))m.pressure=0;
+    if(pressure && sysctlbyname("kern.memorystatus_vm_pressure_level",&m.pressure,&size,NULL,0))m.pressure=0;
     return m;
 }
 NSString *pressureLabel(int pressure){
@@ -114,13 +115,14 @@ double swapMiB(void){
 
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
-Charge readCharge(void) {
+Charge readCharge(void) {return readChargeDetails(YES);}
+Charge readChargeDetails(BOOL details) {
     Charge c={NO,-1,-1};
     CFTypeRef snapshot=IOPSCopyPowerSourcesInfo();
     if(!snapshot)return c;
     CFStringRef source=IOPSGetProvidingPowerSourceType(snapshot);
     c.battery=source && CFEqual(source,CFSTR(kIOPSBatteryPowerValue));
-    if(c.battery){
+    if(details && c.battery){
         NSArray *sources=CFBridgingRelease(IOPSCopyPowerSourcesList(snapshot));
         for(id p in sources){
             NSDictionary *d=(__bridge NSDictionary *)IOPSGetPowerSourceDescription(snapshot,(__bridge CFTypeRef)p);
